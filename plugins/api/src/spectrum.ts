@@ -13,7 +13,7 @@ const FFT_SIZE = 2048;
 const RETRY_MS = 500;
 
 /** `HTMLMediaElement.captureStream` is missing from TypeScript's DOM lib. */
-type CapturableMedia = HTMLMediaElement & { captureStream?: () => MediaStream };
+type CapturableMedia = HTMLMediaElement & { captureStream?: () => MediaStream; webkitAudioDecodedByteCount?: number };
 
 type Tap = {
     context: AudioContext;
@@ -31,11 +31,21 @@ let lastSent: string | undefined;
 let lastStatus: string | undefined;
 let retryAt = 0;
 
-/** The element the page is playing audio through: the playing one if there is one. */
-const findMediaElement = (): CapturableMedia | undefined => {
+/** Every media element in the page, playing ones first. */
+const mediaElements = (): CapturableMedia[] => {
     const elements = [...document.querySelectorAll<CapturableMedia>("video, audio")];
-    return elements.find((el) => !el.paused && !el.ended) ?? elements[0];
+    const playing = (el: HTMLMediaElement) => !el.paused && !el.ended;
+    return [...elements.filter(playing), ...elements.filter((el) => !playing(el))];
 };
+
+/** One short line per element, for `spectrumStatus` when no element has audio to read. */
+const describe = (elements: CapturableMedia[]): string =>
+    elements
+        .map((el) => {
+            const decoded = el.webkitAudioDecodedByteCount ?? "?";
+            return `${el.tagName.toLowerCase()}[${el.paused ? "paused" : "playing"},${el.muted ? "muted," : ""}ready=${el.readyState},audioBytes=${decoded}]`;
+        })
+        .join(" ");
 
 /** Log-spaced band edges, as FFT bin indexes. */
 const bandEdges = (sampleRate: number, binCount: number): number[] => {
@@ -64,11 +74,20 @@ const closeTap = () => {
  * tracks) plays outside the page, so there is no element to tap and this returns undefined.
  */
 const openTap = (): Tap | undefined => {
-    const element = findMediaElement();
-    if (!element) return void setStatus("no-media-element");
-    if (!element.captureStream) return void setStatus("no-capture-stream");
-    const stream = element.captureStream();
-    if (stream.getAudioTracks().length === 0) return void setStatus("no-audio-track");
+    const elements = mediaElements();
+    if (elements.length === 0) return void setStatus("no-media-element");
+
+    let element: CapturableMedia | undefined;
+    let stream: MediaStream | undefined;
+    for (const candidate of elements.filter((el) => !el.paused && !el.ended && el.captureStream)) {
+        const captured = candidate.captureStream!();
+        if (captured.getAudioTracks().length > 0) {
+            element = candidate;
+            stream = captured;
+            break;
+        }
+    }
+    if (!element || !stream) return void setStatus(`no-audio-track: ${describe(elements)}`);
 
     const context = new AudioContext();
     const analyser = context.createAnalyser();
@@ -91,8 +110,7 @@ const openTap = (): Tap | undefined => {
 
 /** The tap, reopened when TIDAL has moved to another element or stream (track changes). */
 const getTap = (): Tap | undefined => {
-    const element = findMediaElement();
-    if (tap && (tap.element !== element || tap.context.state === "closed")) closeTap();
+    if (tap && (tap.element.paused || tap.element.ended || tap.context.state === "closed")) closeTap();
     if (tap && tap.stream.getAudioTracks().every((t) => t.readyState === "ended")) closeTap();
     // Between tracks the element can have no audio yet: retry twice a second, not every frame.
     if (!tap && Date.now() >= retryAt) {
