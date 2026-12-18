@@ -1,4 +1,4 @@
-import { BrowserWindow } from "electron";
+import { BrowserWindow, desktopCapturer } from "electron";
 import { createServer, IncomingMessage, Server, ServerResponse } from "http";
 import { WebSocket, WebSocketServer } from "ws";
 import type { ActionResult, ActionSchema, WsMessage, WsSubscription } from "./types";
@@ -47,7 +47,7 @@ const fields: Record<string, unknown> = {};
 const wsSubscriptions = new Map<WebSocket, WsSubscription>();
 
 /** Bump when shipping WS/debug fixes — appears on GET / and GET /debug. */
-const API_BUILD = "2026-12-18-spectrum-3";
+const API_BUILD = "2026-12-18-spectrum-4";
 
 /** Throttle noisy field update logs (playTime ticks every 250ms). */
 const lastNotifyLogAt = new Map<string, number>();
@@ -127,6 +127,34 @@ const getDebugSnapshot = () => {
         clients: countOpenClients(),
         connections: clients,
     };
+};
+
+let displayHandlerSet = false;
+
+/**
+ * Ask the TIDAL page to open a system audio capture (loopback of the default output device).
+ * `getDisplayMedia` only works for a user gesture, and the page cannot make one, so this runs the page's
+ * `__apiOpenSystemAudio` as if the user had clicked. The main process decides what a display capture
+ * gets, which is what grants the loopback audio. Resolves to "ok" or the reason it failed.
+ */
+export const requestSystemAudio = async (): Promise<string> => {
+    const tidalWindow = BrowserWindow.fromId(1);
+    if (!tidalWindow) return "no TIDAL window";
+    try {
+        if (!displayHandlerSet) {
+            tidalWindow.webContents.session.setDisplayMediaRequestHandler((_request, callback) => {
+                desktopCapturer.getSources({ types: ["screen"] }).then(
+                    (sources) => callback({ video: sources[0], audio: "loopback" }),
+                    () => callback({}),
+                );
+            });
+            displayHandlerSet = true;
+        }
+        await tidalWindow.webContents.executeJavaScript("window.__apiOpenSystemAudio?.()", true);
+        return "ok";
+    } catch (e) {
+        return e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+    }
 };
 
 const sendToRenderer = (data: Record<string, unknown>) => {

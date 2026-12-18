@@ -1,7 +1,13 @@
 import type { LunaUnload } from "@luna/core";
 import { PlayState, safeInterval } from "@luna/lib";
 import { settings } from "./Settings";
-import { updateFields } from "./index.native";
+import { requestSystemAudio, updateFields } from "./index.native";
+
+declare global {
+    interface Window {
+        __apiOpenSystemAudio?: () => Promise<void>;
+    }
+}
 
 /** Number of frequency bands in the `spectrum` field. */
 export const SPECTRUM_BANDS = 32;
@@ -123,20 +129,30 @@ const makeTap = (stream: MediaStream, element?: HTMLMediaElement): Tap => {
     };
 };
 
-/**
- * Everything the machine is playing (WASAPI loopback of the default output device on Windows), for when
- * TIDAL plays through its native player and the page has no audio to tap. Chromium's desktop capture asks
- * for a video track too; it is stopped straight away. Another output device (a Discord or game device, say)
- * is not part of the default device's mix and so is not heard.
- */
-const openSystemTap = async (): Promise<Tap> => {
-    const desktop = { mandatory: { chromeMediaSource: "desktop" } };
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: desktop, video: desktop } as MediaStreamConstraints);
+/** Handed over by `__apiOpenSystemAudio`, which the main process runs with a user gesture. */
+let displayStream: MediaStream | undefined;
+
+const openDisplayStream = async () => {
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+    // The capture asks for a video track too; only the audio is wanted.
     for (const track of stream.getVideoTracks()) {
         track.stop();
         stream.removeTrack(track);
     }
-    if (stream.getAudioTracks().length === 0) throw new Error("system capture gave no audio");
+    displayStream = stream;
+};
+
+/**
+ * Everything the machine is playing (loopback of the default output device), for when TIDAL plays through
+ * its native player and the page has no audio to tap. Another output device (a Discord or game device, say)
+ * is not part of the default device's mix and so is not heard.
+ */
+const openSystemTap = async (): Promise<Tap> => {
+    displayStream = undefined;
+    const result = await requestSystemAudio();
+    // Set by openDisplayStream while the main process awaited the page above.
+    const stream = displayStream as MediaStream | undefined;
+    if (!stream || stream.getAudioTracks().length === 0) throw new Error(`no system audio (${result})`);
     return makeTap(stream);
 };
 
@@ -217,6 +233,10 @@ const tick = () => {
  * Turning the setting off releases the audio tap straight away.
  */
 export const startSpectrum = (unloads: Set<LunaUnload>) => {
+    window.__apiOpenSystemAudio = openDisplayStream;
+    unloads.add(() => {
+        delete window.__apiOpenSystemAudio;
+    });
     safeInterval(unloads, tick, 1000 / FPS);
     unloads.add(closeTap);
 };
