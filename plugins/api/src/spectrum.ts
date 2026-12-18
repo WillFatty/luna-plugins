@@ -152,7 +152,7 @@ const openSystemTap = async (): Promise<Tap> => {
     const result = await requestSystemAudio();
     // Set by openDisplayStream while the main process awaited the page above.
     const stream = displayStream as MediaStream | undefined;
-    if (!stream || stream.getAudioTracks().length === 0) throw new Error(`no system audio (${result})`);
+    if (!stream || stream.getAudioTracks().length === 0) throw new Error(`no system audio (${typeof result === "string" ? result : JSON.stringify(result, Object.getOwnPropertyNames(Object(result))) ?? String(result)})`.slice(0, 400));
     return makeTap(stream);
 };
 

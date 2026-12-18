@@ -47,7 +47,7 @@ const fields: Record<string, unknown> = {};
 const wsSubscriptions = new Map<WebSocket, WsSubscription>();
 
 /** Bump when shipping WS/debug fixes — appears on GET / and GET /debug. */
-const API_BUILD = "2026-12-18-spectrum-4";
+const API_BUILD = "2026-12-18-spectrum-5";
 
 /** Throttle noisy field update logs (playTime ticks every 250ms). */
 const lastNotifyLogAt = new Map<string, number>();
@@ -140,6 +140,7 @@ let displayHandlerSet = false;
 export const requestSystemAudio = async (): Promise<string> => {
     const tidalWindow = BrowserWindow.fromId(1);
     if (!tidalWindow) return "no TIDAL window";
+    let stage = "handler";
     try {
         if (!displayHandlerSet) {
             tidalWindow.webContents.session.setDisplayMediaRequestHandler((_request, callback) => {
@@ -150,10 +151,11 @@ export const requestSystemAudio = async (): Promise<string> => {
             });
             displayHandlerSet = true;
         }
+        stage = "page";
         await tidalWindow.webContents.executeJavaScript("window.__apiOpenSystemAudio?.()", true);
         return "ok";
     } catch (e) {
-        return e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+        return `${stage}: ${e instanceof Error ? `${e.name}: ${e.message}` : JSON.stringify(e)}`;
     }
 };
 
