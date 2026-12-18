@@ -5,7 +5,7 @@ import { requestSystemAudio, updateFields } from "./index.native";
 
 declare global {
     interface Window {
-        __apiOpenSystemAudio?: () => Promise<void>;
+        __apiOpenSystemAudio?: () => Promise<string>;
     }
 }
 
@@ -132,14 +132,21 @@ const makeTap = (stream: MediaStream, element?: HTMLMediaElement): Tap => {
 /** Handed over by `__apiOpenSystemAudio`, which the main process runs with a user gesture. */
 let displayStream: MediaStream | undefined;
 
-const openDisplayStream = async () => {
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-    // The capture asks for a video track too; only the audio is wanted.
-    for (const track of stream.getVideoTracks()) {
-        track.stop();
-        stream.removeTrack(track);
+/** Resolves to "ok", or the browser's error as text: a DOMException does not survive the trip to the main process. */
+const openDisplayStream = async (): Promise<string> => {
+    try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        // The capture asks for a video track too; only the audio is wanted.
+        for (const track of stream.getVideoTracks()) {
+            track.stop();
+            stream.removeTrack(track);
+        }
+        displayStream = stream;
+        return "ok";
+    } catch (e) {
+        const error = e as { name?: string; message?: string };
+        return `${error?.name ?? "error"}: ${error?.message ?? String(e)}`;
     }
-    displayStream = stream;
 };
 
 /**
@@ -152,7 +159,7 @@ const openSystemTap = async (): Promise<Tap> => {
     const result = await requestSystemAudio();
     // Set by openDisplayStream while the main process awaited the page above.
     const stream = displayStream as MediaStream | undefined;
-    if (!stream || stream.getAudioTracks().length === 0) throw new Error(`no system audio (${typeof result === "string" ? result : JSON.stringify(result, Object.getOwnPropertyNames(Object(result))) ?? String(result)})`.slice(0, 400));
+    if (!stream || stream.getAudioTracks().length === 0) throw new Error(`no system audio (${String(result)})`.slice(0, 400));
     return makeTap(stream);
 };
 

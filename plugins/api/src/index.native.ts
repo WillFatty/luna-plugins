@@ -47,7 +47,7 @@ const fields: Record<string, unknown> = {};
 const wsSubscriptions = new Map<WebSocket, WsSubscription>();
 
 /** Bump when shipping WS/debug fixes — appears on GET / and GET /debug. */
-const API_BUILD = "2026-12-18-spectrum-5";
+const API_BUILD = "2026-12-18-spectrum-6";
 
 /** Throttle noisy field update logs (playTime ticks every 250ms). */
 const lastNotifyLogAt = new Map<string, number>();
@@ -152,8 +152,8 @@ export const requestSystemAudio = async (): Promise<string> => {
             displayHandlerSet = true;
         }
         stage = "page";
-        await tidalWindow.webContents.executeJavaScript("window.__apiOpenSystemAudio?.()", true);
-        return "ok";
+        const outcome = await tidalWindow.webContents.executeJavaScript("window.__apiOpenSystemAudio?.()", true);
+        return typeof outcome === "string" ? outcome : "the page has no capture function";
     } catch (e) {
         return `${stage}: ${e instanceof Error ? `${e.name}: ${e.message}` : JSON.stringify(e)}`;
     }
