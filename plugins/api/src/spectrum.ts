@@ -19,7 +19,8 @@ type Tap = {
     context: AudioContext;
     analyser: AnalyserNode;
     source: MediaStreamAudioSourceNode;
-    element: HTMLMediaElement;
+    /** The page element being tapped, or undefined for a system audio capture. */
+    element?: HTMLMediaElement;
     stream: MediaStream;
     bins: Uint8Array<ArrayBuffer>;
     /** First FFT bin of each band, plus one end sentinel. */
@@ -30,6 +31,8 @@ let tap: Tap | undefined;
 let lastSent: string | undefined;
 let lastStatus: string | undefined;
 let retryAt = 0;
+/** A system audio capture is being opened; it takes a moment and must not be started twice. */
+let opening = false;
 
 /** Every media element in the page, playing ones first. */
 const mediaElements = (): CapturableMedia[] => {
@@ -62,6 +65,7 @@ const bandEdges = (sampleRate: number, binCount: number): number[] => {
 
 const closeTap = () => {
     if (!tap) return;
+    for (const track of tap.stream.getTracks()) track.stop();
     tap.source.disconnect();
     tap.analyser.disconnect();
     void tap.context.close();
@@ -75,7 +79,10 @@ const closeTap = () => {
  */
 const openTap = (): Tap | undefined => {
     const elements = mediaElements();
-    if (elements.length === 0) return void setStatus("no-media-element");
+    if (elements.length === 0) {
+        if (!settings.systemAudio) setStatus("no-media-element");
+        return;
+    }
 
     let element: CapturableMedia | undefined;
     let stream: MediaStream | undefined;
@@ -87,8 +94,16 @@ const openTap = (): Tap | undefined => {
             break;
         }
     }
-    if (!element || !stream) return void setStatus(`no-audio-track: ${describe(elements)}`);
+    if (!element || !stream) {
+        // Not an error when the system audio fallback is about to take over; its result replaces this.
+        if (!settings.systemAudio) setStatus(`no-audio-track: ${describe(elements)}`);
+        return;
+    }
 
+    return makeTap(stream, element);
+};
+
+const makeTap = (stream: MediaStream, element?: HTMLMediaElement): Tap => {
     const context = new AudioContext();
     const analyser = context.createAnalyser();
     analyser.fftSize = FFT_SIZE;
@@ -108,13 +123,42 @@ const openTap = (): Tap | undefined => {
     };
 };
 
+/**
+ * Everything the machine is playing (WASAPI loopback of the default output device on Windows), for when
+ * TIDAL plays through its native player and the page has no audio to tap. Chromium's desktop capture asks
+ * for a video track too; it is stopped straight away. Another output device (a Discord or game device, say)
+ * is not part of the default device's mix and so is not heard.
+ */
+const openSystemTap = async (): Promise<Tap> => {
+    const desktop = { mandatory: { chromeMediaSource: "desktop" } };
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: desktop, video: desktop } as MediaStreamConstraints);
+    for (const track of stream.getVideoTracks()) {
+        track.stop();
+        stream.removeTrack(track);
+    }
+    if (stream.getAudioTracks().length === 0) throw new Error("system capture gave no audio");
+    return makeTap(stream);
+};
+
 /** The tap, reopened when TIDAL has moved to another element or stream (track changes). */
 const getTap = (): Tap | undefined => {
-    if (tap && (tap.element.paused || tap.element.ended || tap.context.state === "closed")) closeTap();
-    if (tap && tap.stream.getAudioTracks().every((t) => t.readyState === "ended")) closeTap();
+    if (tap?.element && (tap.element.paused || tap.element.ended)) closeTap();
+    if (tap && (tap.context.state === "closed" || tap.stream.getAudioTracks().every((t) => t.readyState === "ended"))) closeTap();
     // Between tracks the element can have no audio yet: retry twice a second, not every frame.
-    if (!tap && Date.now() >= retryAt) {
+    if (!tap && !opening && Date.now() >= retryAt) {
         tap = openTap();
+        if (!tap && settings.systemAudio) {
+            opening = true;
+            openSystemTap()
+                .then((opened) => {
+                    tap = opened;
+                    setStatus("ok (system audio)");
+                })
+                .catch((e) => setStatus(`error (system audio): ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`))
+                .finally(() => {
+                    opening = false;
+                });
+        }
         if (!tap) retryAt = Date.now() + RETRY_MS;
     }
     return tap;
@@ -156,7 +200,7 @@ const tick = () => {
     }
     try {
         const t = getTap();
-        if (t) setStatus("ok");
+        if (t?.element) setStatus("ok");
         send(t ? readBands(t) : []);
     } catch (e) {
         closeTap();

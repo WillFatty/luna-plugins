@@ -135,8 +135,8 @@ Optional `msgId` is echoed back on the response so clients can correlate request
 ```
 
 - It is read from the audio TIDAL plays in the page without rerouting it, so playback and output are unchanged.
-- It is `[]` when nothing is playing, when the setting is off, and when TIDAL plays through its native player (some lossless/hi-res tracks), which is outside the page and cannot be read.
-- `spectrumStatus` says why: `ok`, `off` (setting), `idle` (not playing), `no-media-element` (TIDAL is using its native player), `no-audio-track`, `no-capture-stream`, or `error: ...`.
+- It is `[]` when nothing is playing or the setting is off. When TIDAL plays through its native player (outside the page, so there is no audio to read), the plugin falls back to the computer's system audio (the default output device) if **Spectrum from system audio** is on; that hears every app playing to the default device, not just TIDAL. With it off, `spectrum` stays `[]` for those tracks.
+- `spectrumStatus` says why: `ok`, `off` (setting), `idle` (not playing), `ok (system audio)`, `no-media-element` / `no-audio-track: ...` (TIDAL is using its native player and the system audio fallback is off), `no-capture-stream`, or `error: ...` / `error (system audio): ...`.
 - Turn it off under **Luna Settings > API > Audio spectrum**. While off, nothing listens to the audio.
 
 ### Enriched `playQueue.elements`
