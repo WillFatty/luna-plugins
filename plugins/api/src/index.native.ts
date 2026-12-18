@@ -47,7 +47,7 @@ const fields: Record<string, unknown> = {};
 const wsSubscriptions = new Map<WebSocket, WsSubscription>();
 
 /** Bump when shipping WS/debug fixes — appears on GET / and GET /debug. */
-const API_BUILD = "2026-07-16-realtime";
+const API_BUILD = "2026-12-18-spectrum";
 
 /** Throttle noisy field update logs (playTime ticks every 250ms). */
 const lastNotifyLogAt = new Map<string, number>();

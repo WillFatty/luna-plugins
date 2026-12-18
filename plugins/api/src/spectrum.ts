@@ -27,7 +27,8 @@ type Tap = {
 };
 
 let tap: Tap | undefined;
-let lastSent = "";
+let lastSent: string | undefined;
+let lastStatus: string | undefined;
 let retryAt = 0;
 
 /** The element the page is playing audio through: the playing one if there is one. */
@@ -64,8 +65,10 @@ const closeTap = () => {
  */
 const openTap = (): Tap | undefined => {
     const element = findMediaElement();
-    const stream = element?.captureStream?.();
-    if (!element || !stream || stream.getAudioTracks().length === 0) return;
+    if (!element) return void setStatus("no-media-element");
+    if (!element.captureStream) return void setStatus("no-capture-stream");
+    const stream = element.captureStream();
+    if (stream.getAudioTracks().length === 0) return void setStatus("no-audio-track");
 
     const context = new AudioContext();
     const analyser = context.createAnalyser();
@@ -111,6 +114,13 @@ const readBands = (t: Tap): number[] => {
     return bands;
 };
 
+/** Why there is (or is not) a spectrum, as `spectrumStatus`, so a client can tell "off" from "can't read the audio". */
+const setStatus = (status: string) => {
+    if (status === lastStatus) return;
+    lastStatus = status;
+    updateFields({ spectrumStatus: status });
+};
+
 /** Send `spectrum`, skipping repeats so silence and pauses don't keep the socket busy. */
 const send = (spectrum: number[]) => {
     const key = spectrum.join(",");
@@ -122,17 +132,27 @@ const send = (spectrum: number[]) => {
 const tick = () => {
     if (!settings.spectrum || !PlayState.playing) {
         closeTap();
+        setStatus(settings.spectrum ? "idle" : "off");
         send([]);
         return;
     }
-    const t = getTap();
-    send(t ? readBands(t) : []);
+    try {
+        const t = getTap();
+        if (t) setStatus("ok");
+        send(t ? readBands(t) : []);
+    } catch (e) {
+        closeTap();
+        retryAt = Date.now() + RETRY_MS;
+        setStatus(`error: ${e instanceof Error ? e.message : String(e)}`);
+        send([]);
+    }
 };
 
 /**
  * Publish the audio spectrum (`spectrum`: 32 values from 0 to 1, low to high frequency) at ~30Hz while
- * playing. `[]` means there is no spectrum: the setting is off, nothing is playing, or TIDAL is using
- * its native player. Turning the setting off releases the audio tap straight away.
+ * playing. `[]` means there is no spectrum, and `spectrumStatus` says why ("off", "idle",
+ * "no-media-element" when TIDAL plays through its native player, "no-audio-track", "error: ...").
+ * Turning the setting off releases the audio tap straight away.
  */
 export const startSpectrum = (unloads: Set<LunaUnload>) => {
     safeInterval(unloads, tick, 1000 / FPS);
