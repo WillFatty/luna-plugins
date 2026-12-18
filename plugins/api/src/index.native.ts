@@ -391,7 +391,7 @@ const notifyWebSocketClients = (field: string, value: unknown) => {
     let notified = 0;
     let skippedUnsubscribed = 0;
     let skippedClosed = 0;
-    const noisy = field === "playTime" || field === "currentTime";
+    const noisy = field === "playTime" || field === "currentTime" || field === "spectrum";
 
     for (const [ws, sub] of wsSubscriptions) {
         if (ws.readyState !== WebSocket.OPEN) {

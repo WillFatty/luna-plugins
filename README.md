@@ -120,6 +120,23 @@ Optional `msgId` is echoed back on the response so clients can correlate request
 | `repeatMode`    | Repeat mode (`0` = Off, `1` = All, `2` = One)                               |
 | `playQueue`     | Queue snapshot: `currentIndex` + enriched `elements` (see below)            |
 | `lastPlayStart` | Timestamp when the current track started                                    |
+| `spectrum`      | Live audio spectrum: 32 values (0–1), low to high frequency. `[]` when off, paused or unavailable (see below) |
+
+### Audio spectrum
+
+`spectrum` is 32 log-spaced bands from about 40 Hz to 16 kHz, each a number from `0` to `1`, updated about 30 times a second while playing. Subscribe to just that field to get small updates:
+
+```json
+{ "action": "subscribe", "fields": ["spectrum", "playing"] }
+```
+
+```json
+{ "type": "update", "all": false, "field": "spectrum", "value": [0.82, 0.77, 0.6, "..."] }
+```
+
+- It is read from the audio TIDAL plays in the page without rerouting it, so playback and output are unchanged.
+- It is `[]` when nothing is playing, when the setting is off, and when TIDAL plays through its native player (some lossless/hi-res tracks), which is outside the page and cannot be read.
+- Turn it off under **Luna Settings > API > Audio spectrum**. While off, nothing listens to the audio.
 
 ### Enriched `playQueue.elements`
 

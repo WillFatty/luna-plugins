@@ -2,6 +2,7 @@ import { LunaUnload, reduxStore, Tracer } from "@luna/core";
 import { ipcRenderer, MediaItem, PlayState, redux, safeInterval, TidalApi } from "@luna/lib";
 import { startServer, stopServer, updateFields } from "./index.native";
 import { settings } from "./Settings";
+import { startSpectrum } from "./spectrum";
 import type { ActionData, ActionHandler } from "./types";
 
 declare global {
@@ -325,6 +326,7 @@ const rendererActions: Record<string, (data: ActionData) => unknown> = {
 
 startServer(settings.port);
 unloads.add(stopServer.bind(null));
+startSpectrum(unloads);
 
 let lastPort = settings.port;
 safeInterval(unloads, () => {
