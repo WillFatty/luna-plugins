@@ -47,7 +47,7 @@ const fields: Record<string, unknown> = {};
 const wsSubscriptions = new Map<WebSocket, WsSubscription>();
 
 /** Bump when shipping WS/debug fixes — appears on GET / and GET /debug. */
-const API_BUILD = "2026-12-18-spectrum-6";
+const API_BUILD = "2026-12-18-spectrum-7";
 
 /** Throttle noisy field update logs (playTime ticks every 250ms). */
 const lastNotifyLogAt = new Map<string, number>();
@@ -130,6 +130,8 @@ const getDebugSnapshot = () => {
 };
 
 let displayHandlerSet = false;
+/** What the display capture handler did last, so a denied request can say whether it was even asked. */
+let handlerNote = "not called";
 
 /**
  * Ask the TIDAL page to open a system audio capture (loopback of the default output device).
@@ -142,20 +144,32 @@ export const requestSystemAudio = async (): Promise<string> => {
     if (!tidalWindow) return "no TIDAL window";
     let stage = "handler";
     try {
+        handlerNote = "not called";
         if (!displayHandlerSet) {
-            tidalWindow.webContents.session.setDisplayMediaRequestHandler((_request, callback) => {
-                desktopCapturer.getSources({ types: ["screen"] }).then(
-                    (sources) => callback({ video: sources[0], audio: "loopback" }),
-                    () => callback({}),
-                );
+            tidalWindow.webContents.session.setDisplayMediaRequestHandler(async (request, callback) => {
+                try {
+                    // The requesting frame as the video source: no screen list needed, only the audio is kept.
+                    if (request.frame) {
+                        callback({ video: request.frame, audio: "loopback" });
+                        handlerNote = "granted (frame)";
+                        return;
+                    }
+                    const sources = await desktopCapturer.getSources({ types: ["screen"] });
+                    callback({ video: sources[0], audio: "loopback" });
+                    handlerNote = `granted (screen, ${sources.length} found)`;
+                } catch (e) {
+                    handlerNote = `failed: ${e instanceof Error ? e.message : String(e)}`;
+                    callback({});
+                }
             });
             displayHandlerSet = true;
         }
         stage = "page";
         const outcome = await tidalWindow.webContents.executeJavaScript("window.__apiOpenSystemAudio?.()", true);
-        return typeof outcome === "string" ? outcome : "the page has no capture function";
+        const result = typeof outcome === "string" ? outcome : "the page has no capture function";
+        return result === "ok" ? result : `${result} [capture handler: ${handlerNote}]`;
     } catch (e) {
-        return `${stage}: ${e instanceof Error ? `${e.name}: ${e.message}` : JSON.stringify(e)}`;
+        return `${stage}: ${e instanceof Error ? `${e.name}: ${e.message}` : JSON.stringify(e)} [capture handler: ${handlerNote}]`;
     }
 };
 
