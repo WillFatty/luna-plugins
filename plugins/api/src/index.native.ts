@@ -47,7 +47,7 @@ const fields: Record<string, unknown> = {};
 const wsSubscriptions = new Map<WebSocket, WsSubscription>();
 
 /** Bump when shipping WS/debug fixes — appears on GET / and GET /debug. */
-const API_BUILD = "2026-12-18-spectrum-7";
+const API_BUILD = "2026-12-18-spectrum-8";
 
 /** Throttle noisy field update logs (playTime ticks every 250ms). */
 const lastNotifyLogAt = new Map<string, number>();
@@ -146,7 +146,13 @@ export const requestSystemAudio = async (): Promise<string> => {
     try {
         handlerNote = "not called";
         if (!displayHandlerSet) {
-            tidalWindow.webContents.session.setDisplayMediaRequestHandler(async (request, callback) => {
+            const { session } = tidalWindow.webContents;
+            // TIDAL's window refuses the capture before the handler below is asked, so its permission rules have to
+            // let it through. Everything is allowed, as Electron does when nothing is set; this only runs once the
+            // "Spectrum from system audio" setting needs a capture, and lasts until TIDAL restarts.
+            session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(true));
+            session.setPermissionCheckHandler(() => true);
+            session.setDisplayMediaRequestHandler(async (request, callback) => {
                 try {
                     // The requesting frame as the video source: no screen list needed, only the audio is kept.
                     if (request.frame) {
